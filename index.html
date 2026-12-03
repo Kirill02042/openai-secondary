@@ -1,0 +1,504 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OpenAI Secondary — SPV и водопад выплат</title>
+<style>
+:root {
+  color-scheme: light;
+  --ink: #052e3e;
+  --blue: #1d7097;
+  --sky: #add7e7;
+  --line: #dcebed;
+  --paper: #f1f3f5;
+  --muted: #526c75;
+  --fee: #b6a79e;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--paper); color: var(--ink); font: 14px/1.45 "Articulat CF", "Aptos", Arial, sans-serif; }
+.page-width { width: min(1230px, calc(100% - 44px)); margin-inline: auto; }
+main { margin-bottom: 36px; }
+h1, h2, h3, p, dl, dd { margin: 0; }
+h1, h2, h3, .metric strong { font-family: "Atyp Display", "Aptos Display", Arial, sans-serif; }
+h1 { font-size: clamp(32px, 4vw, 50px); line-height: 1.05; letter-spacing: -.04em; font-weight: 650; }
+h2 { font-size: 21px; line-height: 1.15; letter-spacing: -.025em; }
+h3 { font-size: 16px; }
+header { padding: 22px 0; background: var(--ink); color: white; margin-bottom: 14px; }
+header p { margin-top: 5px; color: var(--sky); font-size: 13px; }
+.workspace { display: grid; grid-template-columns: 350px minmax(0, 1fr); align-items: start; gap: 14px; }
+.output { display: grid; gap: 14px; min-width: 0; }
+.panel { min-width: 0; padding: 17px 19px; background: white; border: 1px solid var(--line); border-radius: 12px; }
+.panel-heading { display: flex; justify-content: space-between; align-items: center; gap: 11px; margin-bottom: 11px; }
+.controls { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 10px; }
+label { display: grid; grid-template-rows: 1fr auto; min-width: 0; gap: 3px; font-size: 12px; font-weight: 600; }
+input { width: 100%; min-width: 0; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--paper); color: var(--ink); font: 14px/1.4 Arial, sans-serif; font-variant-numeric: tabular-nums; }
+input[aria-invalid="true"] { border-color: var(--ink); }
+input:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px solid var(--blue); outline-offset: 3px; }
+button { padding: 4px 8px; border: 1px solid var(--sky); border-radius: 6px; background: white; color: var(--blue); font: inherit; font-size: 12px; cursor: pointer; }
+button:hover { background: var(--line); }
+details { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 8px; }
+summary { color: var(--blue); font-weight: 600; cursor: pointer; }
+details .controls { margin-top: 8px; }
+.layer-section { margin-top: 12px; padding-top: 9px; border-top: 1px solid var(--line); }
+.layer-section .panel-heading { margin-bottom: 0; }
+.layer-card { padding: 8px; margin: 8px 0 0; border: 1px solid var(--line); border-radius: 7px; min-width: 0; }
+.layer-card legend { padding: 0 3px; font-size: 13px; font-weight: 650; }
+.layer-card .controls { gap: 7px 8px; }
+.layer-card button { margin-top: 7px; }
+.muted, .legend { color: var(--muted); font-size: 12px; }
+.error { margin-top: 8px; padding: 6px 8px; border-radius: 6px; background: var(--line); font-size: 12px; }
+.error:empty { display: none; }
+.metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 7px; }
+.metric { display: grid; align-content: space-between; gap: 6px; min-width: 0; padding: 9px 10px; background: var(--paper); border: 1px solid var(--line); border-radius: 8px; }
+.metric:nth-child(-n+2) { background: var(--line); }
+.metric span { font-size: 12px; line-height: 1.2; }
+.metric strong { color: var(--blue); font-size: clamp(19px, 2.15vw, 29px); line-height: 1.05; font-variant-numeric: tabular-nums; letter-spacing: -.03em; overflow-wrap: anywhere; }
+.bridge { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px 14px; margin-top: 12px; }
+.bridge div { min-width: 0; padding-top: 6px; border-top: 1px solid var(--line); }
+.bridge dt { color: var(--muted); font-size: 12px; line-height: 1.2; }
+.bridge dd { margin-top: 3px; font-size: 14px; font-weight: 650; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.waterfall-panel[hidden] { display: none; }
+.waterfall-scroll { overflow-x: auto; }
+.waterfall {
+  display: grid; grid-template-columns: repeat(var(--columns), minmax(var(--column-width), 1fr)); gap: 5px;
+  min-width: calc((var(--column-width) + 5px) * var(--columns) - 5px); list-style: none; margin: 0; padding: 0;
+  background: repeating-linear-gradient(to top, var(--line) 0 1px, transparent 1px 41px) top / 100% 125px no-repeat;
+}
+.waterfall-panel details .waterfall-scroll { margin-top: 7px; }
+.waterfall li { display: grid; grid-template-rows: 125px minmax(30px, auto); gap: 3px; min-width: 0; text-align: center; }
+.waterfall-plot { position: relative; grid-area: 1 / 1; border-bottom: 1px solid var(--line); }
+.waterfall-bar {
+  position: absolute; left: 18%; width: 64%; bottom: var(--start);
+  height: max(2px, var(--size)); background: var(--blue); border-radius: 3px;
+}
+.waterfall-bar[data-kind="total"] { background: var(--ink); }
+.waterfall-bar[data-kind="loss"], .waterfall-bar[data-kind="fee"] { background: var(--fee); }
+.waterfall-bar[data-kind="zero"] { background: var(--line); }
+.waterfall li:not(:last-child) .waterfall-plot::after {
+  content: ""; position: absolute; left: 82%; width: calc(36% + 5px);
+  bottom: var(--end); border-top: 1px dashed var(--muted);
+}
+.waterfall-label { grid-area: 2 / 1; align-self: center; padding: 2px 3px 0; color: var(--muted); font-size: 11px; line-height: 1.15; }
+.waterfall-value {
+  position: absolute; z-index: 1; bottom: calc(var(--bar-top) + 4px); left: 50%; transform: translateX(-50%);
+  padding: 0 2px; background: white; font-size: 12px; line-height: 15px; font-weight: 650;
+  white-space: nowrap; font-variant-numeric: tabular-nums;
+}
+.legend { display: flex; gap: 10px; flex-wrap: wrap; }
+.legend span { display: inline-flex; gap: 5px; align-items: center; }
+.key { width: 9px; height: 9px; border-radius: 2px; background: var(--blue); }
+.key.forecast { background: var(--sky); }
+.charts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 17px; }
+.company { display: grid; grid-template-rows: auto minmax(17px, auto) auto; gap: 3px; min-width: 0; }
+.company + .company { border-left: 1px solid var(--line); padding-left: 17px; }
+.company p { color: var(--muted); font-size: 11px; }
+.bars { list-style: none; margin: 0; padding: 0 3px; height: 171px; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; }
+.bar-column { display: grid; grid-template-rows: minmax(0, 1fr) 19px; align-items: end; justify-items: center; min-width: 0; }
+.bar-frame { width: 100%; height: 100%; min-width: 0; border-bottom: 1px solid var(--line); padding-top: 17px; }
+.bar-scale { position: relative; width: 100%; height: 100%; }
+.bar-scale i, .bar-scale span { position: absolute; left: 50%; transform: translateX(-50%); }
+.bar-scale i { width: min(64%, 51px); height: var(--height); bottom: 0; background: var(--blue); border-radius: 4px 4px 0 0; }
+.bar-scale i.forecast { background: var(--sky); }
+.bar-scale span { bottom: calc(var(--height) + 2px); white-space: nowrap; font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.bar-year { color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+@media (max-width: 980px) { .workspace { grid-template-columns: 295px minmax(0, 1fr); } .panel { padding: 14px; } .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 760px) { .page-width { width: calc(100% - 24px); } header { padding: 17px 0; } .workspace { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 430px) { .charts { grid-template-columns: 1fr; } .company + .company { border-left: 0; border-top: 1px solid var(--line); padding: 7px 0 0; } }
+</style>
+</head>
+<body>
+<header>
+  <div class="page-width"><h1>OpenAI Secondary</h1><p>Калькулятор покупки акций и сравнение выручки</p></div>
+</header>
+<main class="page-width">
+<noscript><p class="error">Чтобы добавить слои SPV и пересчитать водопад, откройте скачанный HTML в браузере с JavaScript.</p></noscript>
+<div class="workspace">
+  <section class="panel" aria-labelledby="input-title">
+    <form id="inputs" novalidate>
+      <div class="panel-heading"><h2 id="input-title">Параметры сделки</h2><button type="reset">Сбросить</button></div>
+      <div class="controls">
+        <label>Дата входа<input id="buyDate" type="date" min="2026-01-01" max="2099-12-30" value="2026-12-03" required></label>
+        <label>Дата выхода<input id="sellDate" type="date" min="2026-01-02" max="2099-12-31" value="2028-12-03" required></label>
+        <label>Количество акций<input id="shares" inputmode="numeric" data-min="1" data-max="10000000" data-digits="0" value="1 000" required></label>
+        <label>Вход, $/акция<input id="entry" inputmode="decimal" data-min="0.01" data-max="1000000" data-digits="2" value="700" required></label>
+        <label>Выручка на выходе, $ млрд<input id="overrideRevenue" inputmode="decimal" data-min="0.1" data-max="100000" data-digits="2" placeholder="Из прогноза"></label>
+        <label>EV/выручка на выходе, ×<input id="multiple" inputmode="decimal" data-min="0" data-max="100" data-digits="2" value="15" required></label>
+      </div>
+      <details>
+        <summary>Допущения по оценке и росту</summary>
+        <div class="controls">
+          <label>Выручка 2026, $ млрд<input id="revenue26" inputmode="decimal" data-min="0.1" data-max="10000" data-digits="2" value="35" required></label>
+          <label>Рост выручки 2027, %<input id="growth27" inputmode="decimal" data-min="-99" data-max="500" data-digits="2" value="100" required></label>
+          <label>Рост выручки 2028, %<input id="growth28" inputmode="decimal" data-min="-99" data-max="500" data-digits="2" value="50" required></label>
+          <label>Рост с 2029, % в год<input id="growthLater" inputmode="decimal" data-min="-99" data-max="100" data-digits="2" value="30" required></label>
+          <label>Чистый долг, $ млрд<input id="netDebt" inputmode="decimal" data-min="-10000" data-max="10000" data-digits="2" value="0" required></label>
+          <label>Разводнённые акции, млн<input id="diluted" inputmode="decimal" data-min="0.1" data-max="1000000" data-digits="2" value="1 200" required></label>
+        </div>
+      </details>
+      <section class="layer-section" aria-labelledby="layerTitle">
+        <div class="panel-heading">
+          <h3 id="layerTitle">Слои SPV</h3>
+          <button type="button" id="addLayer">Добавить слой</button>
+        </div>
+        <div id="layers"></div>
+        <template id="layerTemplate">
+          <fieldset class="layer-card">
+            <legend>Layer</legend>
+            <div class="controls">
+              <label>Комиссия входа, %<input name="buyRate" inputmode="decimal" data-min="0" data-max="100" data-digits="4" value="0" required></label>
+              <label>Управление, % в год<input name="managementRate" inputmode="decimal" data-min="0" data-max="100" data-digits="4" value="0" required></label>
+              <label>Комиссия выхода, %<input name="sellRate" inputmode="decimal" data-min="0" data-max="100" data-digits="4" value="0" required></label>
+              <label>Carry, % прибыли<input name="carryRate" inputmode="decimal" data-min="0" data-max="100" data-digits="4" value="0" required></label>
+            </div>
+            <button type="button" data-remove-layer>Удалить слой</button>
+          </fieldset>
+        </template>
+      </section>
+      <p class="error" id="error" role="alert"></p>
+    </form>
+  </section>
+  <div class="output">
+    <section class="panel" aria-labelledby="output-title">
+      <div class="panel-heading"><h2 id="output-title">Экономика покупки</h2><span class="muted">USD до налогов</span></div>
+      <div class="metrics" aria-live="polite">
+        <div class="metric"><span>IRR годовых</span><strong id="irr">—</strong></div>
+        <div class="metric"><span>CoC / MOIC</span><strong id="coc">—</strong></div>
+        <div class="metric"><span>Чистый P&amp;L</span><strong id="profit">—</strong></div>
+        <div class="metric"><span>Безубыточный EV/выручка</span><strong id="breakeven">—</strong></div>
+      </div>
+      <dl class="bridge">
+        <div><dt>Вложенный капитал</dt><dd id="cost">—</dd></div>
+        <div><dt>Чистые поступления</dt><dd id="net">—</dd></div>
+        <div><dt id="exitRevenueLabel">Выручка на выходе</dt><dd id="exitRevenue">—</dd></div>
+        <div><dt>EV на выходе</dt><dd id="ev">—</dd></div>
+        <div><dt>Цена акции на выходе</dt><dd id="price">—</dd></div>
+      </dl>
+    </section>
+    <section class="panel waterfall-panel" id="waterfallPanel" aria-labelledby="waterfallTitle" hidden>
+      <div class="panel-heading">
+        <h2 id="waterfallTitle">Водопад выплат</h2>
+        <span class="muted">USD до налогов</span>
+      </div>
+      <div class="waterfall-scroll">
+        <ol class="waterfall" id="waterfall" aria-label="Стоимость акций на входе, прирост, комиссии по слоям и чистые поступления"></ol>
+      </div>
+      <details id="entryDetails" hidden>
+        <summary>Из чего складывается сумма на входе</summary>
+        <div class="waterfall-scroll">
+          <ol class="waterfall" id="entryWaterfall" aria-label="Стоимость акций и комиссии на входе"></ol>
+        </div>
+      </details>
+    </section>
+    <section class="panel" aria-labelledby="revenue-title">
+      <div class="panel-heading">
+        <h2 id="revenue-title">Годовая выручка, $ млрд</h2>
+        <div class="legend"><span><i class="key" aria-hidden="true"></i>Факт</span><span><i class="key forecast" aria-hidden="true"></i>Прогноз</span></div>
+      </div>
+      <div class="charts">
+        <div class="company">
+          <h3>OpenAI</h3><p>2026 — ориентир, далее — прогноз модели</p>
+          <ol class="bars" id="openaiRevenue" aria-label="Годовая выручка OpenAI"></ol>
+        </div>
+        <div class="company">
+          <h3>Anthropic</h3><p>9М 2026: $33,2 млрд фактически</p>
+          <ol class="bars" id="anthropicRevenue" aria-label="Годовая выручка Anthropic"></ol>
+        </div>
+      </div>
+    </section>
+  </div>
+</div>
+</main>
+<script>
+'use strict';
+const form = document.getElementById('inputs');
+const field = id => document.getElementById(id);
+const layerList = field('layers');
+const numberInputs = () => [...form.querySelectorAll('[data-digits]')];
+const dates = [...form.querySelectorAll('input[type=date]')];
+const outputs = ['irr', 'coc', 'profit', 'breakeven', 'cost', 'net', 'exitRevenue', 'ev', 'price'];
+const whole = new Intl.NumberFormat('ru-RU', {useGrouping:'always', maximumFractionDigits:0});
+const decimal = new Intl.NumberFormat('ru-RU', {useGrouping:'always', maximumFractionDigits:2});
+const sharePrice = new Intl.NumberFormat('ru-RU', {useGrouping:'always', minimumFractionDigits:2, maximumFractionDigits:2});
+const percent = new Intl.NumberFormat('ru-RU', {style:'percent', maximumFractionDigits:0});
+const chartLabel = new Intl.NumberFormat('ru-RU', {useGrouping:'always', maximumFractionDigits:1});
+const formatMoney = v => (v <= -.5 ? '−' : '') + whole.format(Math.abs(v)) + ' $';
+const times = v => decimal.format(v) + '×';
+const billions = v => decimal.format(v) + ' млрд $';
+const chartYears = [2025, 2026, 2027, 2028];
+const peer = [4.585, 52.5, 136, 275];
+let nextLayerId = 0;
+
+function readNumber(input) {
+  const clean = input.value.trim().replace(/\s/g, '').replace(',', '.');
+  if (clean === '') return {value:null, valid:!input.required};
+  const value = /^-?(?:\d+(?:\.\d*)?|\.\d+)$/.test(clean) ? Number(clean) : NaN;
+  const fraction = clean.split('.')[1] || '';
+  const valid = Number.isFinite(value) && value >= Number(input.dataset.min) &&
+    value <= Number(input.dataset.max) && fraction.length <= Number(input.dataset.digits);
+  return {value, valid};
+}
+
+function prettify(input) {
+  const {value, valid} = readNumber(input);
+  if (!valid || value === null) return;
+  input.value = new Intl.NumberFormat('ru-RU', {
+    useGrouping:'always', maximumFractionDigits:Number(input.dataset.digits)
+  }).format(value);
+}
+
+function modeledRevenue(v, year) {
+  if (year === 2025) return 13;
+  if (year === 2026) return v.revenue26;
+  const revenue27 = v.revenue26 * (1 + v.growth27 / 100);
+  if (year === 2027) return revenue27;
+  return revenue27 * (1 + v.growth28 / 100) * (1 + v.growthLater / 100) ** (year - 2028);
+}
+
+function economics(v) {
+  const exitYear = new Date(v.sellDate).getUTCFullYear();
+  const revenue = v.overrideRevenue ?? modeledRevenue(v, exitYear);
+  const purchaseValue = v.shares * v.entry;
+  const years = (v.sellDate - v.buyDate) / (86400000 * 365);
+  let cost = purchaseValue;
+  const layers = v.layers.map((rates, i) => {
+    const capital = cost;
+    const buyFee = capital * rates.buyRate / 100;
+    cost += buyFee;
+    return {
+      name:'Layer ' + (i + 1), capital, contribution:cost, buyFee,
+      managementDue:capital * rates.managementRate / 100 * years,
+      sellRate:rates.sellRate / 100, carryRate:rates.carryRate / 100
+    };
+  });
+  const ev = revenue * v.multiple;
+  const price = Math.max(0, ev - v.netDebt) * 1000 / v.diluted;
+  const saleValue = v.shares * price;
+  let net = saleValue;
+  for (const layer of layers) {
+    layer.sellFee = net * layer.sellRate;
+    const afterSell = net - layer.sellFee;
+    layer.managementFee = Math.min(afterSell, layer.managementDue);
+    const afterManagement = afterSell - layer.managementFee;
+    layer.carry = Math.max(0, afterManagement - layer.contribution) * layer.carryRate;
+    net = afterManagement - layer.carry;
+    layer.payout = net;
+  }
+  const coc = net / cost;
+  const irr = coc ** (1 / years) - 1;
+  const cashNeeded = layers.reduceRight((needed, layer) => {
+    const excess = Math.max(0, needed - layer.contribution);
+    const beforeCarry = excess > 0
+      ? layer.contribution + excess / (1 - layer.carryRate)
+      : needed;
+    return (beforeCarry + layer.managementDue) / (1 - layer.sellRate);
+  }, cost);
+  const breakeven = Math.max(0, (cashNeeded / v.shares * v.diluted / 1000 + v.netDebt) / revenue);
+  return {
+    exitYear, revenue, cost, ev, price, net, profit:net-cost, coc, irr, breakeven,
+    purchaseValue, priceChange:saleValue-purchaseValue, layers
+  };
+}
+
+function drawWaterfall(chart, steps) {
+  const max = Math.max(1, ...steps.map(step => Math.max(step.start, step.end)));
+  const height = value => Math.max(0, 82 * value / max) + '%';
+  const amounts = steps.map(step => (!step.total && step.amount >= .5 ? '+' : '') + formatMoney(step.amount));
+  chart.style.setProperty('--columns', steps.length);
+  chart.style.setProperty('--column-width', Math.max(83, ...amounts.map(amount => amount.length * 7 + 4)) + 'px');
+  chart.replaceChildren(...steps.map((step, index) => {
+    const item = document.createElement('li');
+    const plot = document.createElement('div');
+    plot.className = 'waterfall-plot';
+    plot.style.setProperty('--end', height(step.end));
+    plot.style.setProperty('--bar-top', height(Math.max(step.start, step.end)));
+    const bar = document.createElement('div');
+    bar.className = 'waterfall-bar';
+    bar.dataset.kind = step.total ? 'total' : step.amount === 0 ? 'zero' : step.fee ? 'fee' : step.amount < 0 ? 'loss' : 'gain';
+    bar.style.setProperty('--start', height(Math.min(step.start, step.end)));
+    bar.style.setProperty('--size', height(Math.abs(step.end - step.start)));
+    bar.setAttribute('aria-hidden', 'true');
+    const label = document.createElement('span');
+    label.className = 'waterfall-label';
+    label.textContent = step.label;
+    const value = document.createElement('strong');
+    value.className = 'waterfall-value';
+    value.textContent = amounts[index];
+    plot.append(bar, value);
+    item.append(label, plot);
+    return item;
+  }));
+}
+
+function drawWaterfalls(m) {
+  const exitChart = field('waterfall');
+  const entryChart = field('entryWaterfall');
+  const entryLayers = m?.layers.filter(layer => layer.buyFee > 0) ?? [];
+  field('entryDetails').hidden = entryLayers.length === 0;
+  field('waterfallPanel').hidden = !m;
+  if (!m) {
+    exitChart.replaceChildren();
+    entryChart.replaceChildren();
+    return;
+  }
+  function bridge() {
+    const steps = [];
+    let running = 0;
+    return {
+      steps,
+      total(label, amount) {
+        running = amount;
+        steps.push({label, amount, start:0, end:amount, total:true});
+      },
+      change(label, amount, fee=false) {
+        const start = running;
+        running += amount;
+        steps.push({label, amount, start, end:running, fee});
+      }
+    };
+  }
+  if (entryLayers.length > 0) {
+    const entry = bridge();
+    entry.total('Цена пакета', m.purchaseValue);
+    for (const layer of entryLayers) entry.change(layer.name + ' · вход', layer.buyFee, true);
+    entry.total('Вложено', m.cost);
+    drawWaterfall(entryChart, entry.steps);
+  } else {
+    entryChart.replaceChildren();
+  }
+
+  const exit = bridge();
+  exit.total('Цена пакета на входе', m.purchaseValue);
+  exit.change('Изменение стоимости', m.priceChange);
+  for (const layer of m.layers) {
+    if (layer.sellFee > 0) exit.change(layer.name + ' · выход', -layer.sellFee, true);
+    if (layer.managementFee > 0) exit.change(layer.name + ' · управление', -layer.managementFee, true);
+    if (layer.carry > 0) exit.change(layer.name + ' · carry', -layer.carry, true);
+    exit.total('После ' + layer.name, layer.payout);
+  }
+  exit.total('Чистые поступления', m.net);
+  drawWaterfall(exitChart, exit.steps);
+}
+
+function makeBar(value, i, scale) {
+  const column = document.createElement('li');
+  column.className = 'bar-column';
+  const label = chartYears[i] + ', ' + (i === 0 ? 'факт' : 'прогноз') + ', ' + decimal.format(value) + ' млрд $';
+  column.title = label;
+  column.setAttribute('aria-label', label);
+  const frame = document.createElement('div');
+  frame.className = 'bar-frame';
+  const size = document.createElement('div');
+  size.className = 'bar-scale';
+  size.style.setProperty('--height', Math.max(1.2, value / scale * 100) + '%');
+  const fill = document.createElement('i');
+  fill.className = i === 0 ? '' : 'forecast';
+  const amount = document.createElement('span');
+  amount.textContent = chartLabel.format(value);
+  const year = document.createElement('span');
+  year.className = 'bar-year';
+  year.textContent = chartYears[i];
+  size.append(fill, amount);
+  frame.append(size);
+  column.append(frame, year);
+  return column;
+}
+
+function drawRevenue(values, hasForecast) {
+  const exitYear = new Date(values.sellDate).getUTCFullYear();
+  const openai = hasForecast ? chartYears.map(year => year === exitYear && values.overrideRevenue !== null
+    ? values.overrideRevenue : modeledRevenue(values, year)) : [];
+  const scale = Math.max(...openai, ...peer);
+  field('openaiRevenue').replaceChildren(...openai.map((value, i) => makeBar(value, i, scale)));
+  field('anthropicRevenue').replaceChildren(...peer.map((value, i) => makeBar(value, i, scale)));
+}
+
+function render() {
+  const values = {};
+  const invalid = new Set();
+  const numbers = numberInputs();
+  for (const input of numbers) {
+    const {value, valid} = readNumber(input);
+    values[input.id] = value;
+    if (!valid) invalid.add(input.id);
+  }
+  for (const input of dates) {
+    values[input.id] = input.valueAsNumber;
+    if (!input.validity.valid) invalid.add(input.id);
+  }
+  let message = '';
+  if (invalid.size) {
+    const input = field([...invalid][0]);
+    const layer = input.closest('.layer-card');
+    const name = input.labels[0].textContent.trim();
+    message = 'Проверьте поле «' + name + '»' + (layer ? ' в ' + layer.querySelector('legend').textContent : '') + '.';
+  } else if (values.sellDate <= values.buyDate) {
+    invalid.add('sellDate');
+    message = 'Дата выхода должна быть позже даты входа.';
+  }
+  for (const input of [...numbers, ...dates]) input.setAttribute('aria-invalid', String(invalid.has(input.id)));
+  if (invalid.has('overrideRevenue')) values.overrideRevenue = null;
+  drawRevenue(values, ['revenue26', 'growth27', 'growth28'].every(id => !invalid.has(id)));
+  field('error').textContent = message;
+  if (message) {
+    field('exitRevenueLabel').textContent = 'Выручка на выходе';
+    for (const id of outputs) field(id).textContent = '—';
+    drawWaterfalls(null);
+    return;
+  }
+  values.layers = [...layerList.children].map(card => Object.fromEntries(
+    [...card.querySelectorAll('[data-digits]')].map(input => [input.name, values[input.id]])
+  ));
+  const m = economics(values);
+  const results = {
+    irr:Number.isFinite(m.irr) ? percent.format(m.irr) : '—',
+    coc:times(m.coc), profit:formatMoney(m.profit), breakeven:Number.isFinite(m.breakeven) ? times(m.breakeven) : 'Недостижим',
+    cost:formatMoney(m.cost), net:formatMoney(m.net),
+    exitRevenue:billions(m.revenue), ev:billions(m.ev), price:sharePrice.format(m.price) + ' $'
+  };
+  field('exitRevenueLabel').textContent = 'Выручка ' + m.exitYear;
+  for (const [id, label] of Object.entries(results)) field(id).textContent = label;
+  drawWaterfalls(m);
+}
+
+function renumberLayers() {
+  [...layerList.children].forEach((card, i) => {
+    card.querySelector('legend').textContent = 'Layer ' + (i + 1);
+    card.querySelector('[data-remove-layer]').setAttribute('aria-label', 'Удалить Layer ' + (i + 1));
+  });
+}
+
+field('addLayer').addEventListener('click', () => {
+  const card = field('layerTemplate').content.firstElementChild.cloneNode(true);
+  const key = ++nextLayerId;
+  const inputs = [...card.querySelectorAll('[data-digits]')];
+  for (const input of inputs) input.id = 'layer-' + key + '-' + input.name;
+  layerList.append(card);
+  renumberLayers();
+  render();
+  inputs[0].focus();
+});
+layerList.addEventListener('click', event => {
+  const remove = event.target.closest('[data-remove-layer]');
+  if (!remove) return;
+  remove.closest('.layer-card').remove();
+  renumberLayers();
+  render();
+  field('addLayer').focus();
+});
+form.addEventListener('focusout', event => {
+  if (event.target.matches('[data-digits]')) prettify(event.target);
+});
+form.addEventListener('input', render);
+form.addEventListener('submit', event => event.preventDefault());
+form.addEventListener('reset', () => requestAnimationFrame(() => {
+  layerList.replaceChildren();
+  renumberLayers();
+  numberInputs().forEach(prettify);
+  render();
+}));
+numberInputs().forEach(prettify);
+render();
+</script>
+</body>
+</html>
